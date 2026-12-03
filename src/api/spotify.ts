@@ -9,13 +9,15 @@ export async function spotifyApiRequest(
   path: string,
   init?: RequestInit | undefined,
 ): Promise<any> {
-  const auth = store.getState().spotify.auth
+  let auth = store.getState().spotify.auth
   if (!auth) throw new Error('spotify: not logged in')
 
   if (auth.expiresAt < Date.now()) {
     logger.info('spotify: access token expired (by time), refreshing')
     // refresh token
     await refreshSpotifyAccessToken()
+    auth = store.getState().spotify.auth
+    if (!auth) throw new Error('spotify: no token after refresh')
   }
 
   const response = await fetch('https://api.spotify.com' + path, {
@@ -126,10 +128,7 @@ export async function searchSpotify(song: NeteaseSong) {
 }
 
 export async function createSpotifyPlaylist(name: string, description: string) {
-  const account = await spotifyApiRequest('/v1/me')
-  const userId = account.id
-
-  const playlist = await spotifyApiRequest(`/v1/users/${userId}/playlists`, {
+  const playlist = await spotifyApiRequest('/v1/me/playlists', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -169,7 +168,7 @@ export async function addSpotifyTracks(
   trackUris: string[],
 ) {
   const modification = await spotifyApiRequest(
-    `/v1/playlists/${playlistId}/tracks`,
+    `/v1/playlists/${playlistId}/items`,
     {
       method: 'POST',
       headers: {
