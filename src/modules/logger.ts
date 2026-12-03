@@ -1,7 +1,7 @@
 import pino from 'pino'
 
 export const logger = pino({
-  level: 'debug',
+  level: process.env.NRS_QUIET === '1' ? 'silent' : 'debug',
   transport: {
     target: 'pino-pretty',
     options: {
