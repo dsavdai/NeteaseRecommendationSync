@@ -1,0 +1,91 @@
+name: Music sync
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'verify does not change your music'
+        required: true
+        type: choice
+        default: verify
+        options: [verify, daily, likes]
+  schedule:
+    # Asia/Shanghai: 06:10 daily; 03:10, 09:10, 15:10, 21:10 reverse likes
+    - cron: '10 22 * * *'
+    - cron: '10 1,7,13,19 * * *'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: music-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    # Start with a manual, read-only verification. Enable scheduling separately.
+    if: github.ref_name == github.event.repository.default_branch && (github.event_name == 'workflow_dispatch' || vars.NRS_SCHEDULE_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SYNC_DAILY: 'true'
+      SYNC_RADAR: 'false'
+      NRS_QUIET: '1'
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Restore encrypted state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NRS_STATE_KEY: ${{ secrets.NRS_STATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/nrs-state.zip"
+          artifact="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nrs-encrypted-state&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | max_by(.id) | .id // empty')"
+          if [[ -n "$artifact" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$archive"
+            unzip -p "$archive" nrs-state.bin > "$RUNNER_TEMP/nrs-restored.bin"
+            node scripts/seal-actions-state.cjs restore "$RUNNER_TEMP/nrs-restored.bin"
+          fi
+      - name: Verify or sync
+        env:
+          SPOTIFY_CLIENT_ID: ${{ secrets.NRS_SPOTIFY_CLIENT_ID }}
+          NRS_SPOTIFY_REFRESH_TOKEN: ${{ secrets.NRS_SPOTIFY_REFRESH_TOKEN }}
+          NRS_NETEASE_COOKIE: ${{ secrets.NRS_NETEASE_COOKIE }}
+          NRS_STATE_KEY: ${{ secrets.NRS_STATE_KEY }}
+          MANUAL_MODE: ${{ inputs.mode }}
+          CRON_EXPRESSION: ${{ github.event.schedule }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$NRS_STATE_KEY" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "NRS_STATE_KEY is missing or invalid"; exit 1; }
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then mode="$MANUAL_MODE"
+          elif [[ "$CRON_EXPRESSION" == '10 22 * * *' ]]; then mode=daily
+          else mode=likes
+          fi
+          node --import tsx src/actionsRun.ts "$mode"
+      - name: Seal run state
+        if: ${{ !cancelled() && hashFiles('prisma/db.sqlite', 'state/store.json', 'state/seed-version') != '' }}
+        id: seal
+        env:
+          NRS_STATE_KEY: ${{ secrets.NRS_STATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -f "$RUNNER_TEMP/nrs-can-seal" ]]; then
+            node scripts/seal-actions-state.cjs seal "$RUNNER_TEMP/nrs-state.bin"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Store encrypted state
+        if: ${{ !cancelled() && steps.seal.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nrs-encrypted-state
+          path: ${{ runner.temp }}/nrs-state.bin
+          if-no-files-found: error
+          retention-days: 30

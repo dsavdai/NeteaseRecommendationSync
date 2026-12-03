@@ -6,13 +6,13 @@
   "main": "src/index.ts",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "esno src/index.ts",
-    "start:sync-radar": "SYNC_RADAR=true esno src/index.ts",
-    "db:sync": "npx prisma generate && npx prisma db push",
+    "start": "node --import tsx src/index.ts",
+    "start:sync-radar": "SYNC_RADAR=true node --import tsx src/index.ts",
+    "db:sync": "node -e \"require('fs').closeSync(require('fs').openSync('prisma/db.sqlite', 'a'))\" && npx prisma db push",
     "lint": "eslint --ext .ts src",
     "lint:fix": "eslint --ext .ts src --fix",
-    "run:importLike": "esno src/importLike.ts",
-    "postinstall": "npm run db:sync",
+    "run:importLike": "node --import tsx src/importLike.ts",
+    "postinstall": "node scripts/configure-netease-proxy.cjs && npm run db:sync",
     "build": "etsc"
   },
   "repository": {
@@ -28,7 +28,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@prisma/client": "^4.6.1",
+    "@prisma/client": "4.16.2",
     "@reduxjs/toolkit": "^1.8.6",
     "dotenv": "^16.0.3",
     "fast-levenshtein": "^3.0.0",
@@ -41,7 +41,7 @@
     "p-limit": "^4.0.0",
     "pino": "^8.7.0",
     "pino-pretty": "^9.1.1",
-    "prisma": "^4.6.1"
+    "prisma": "4.16.2"
   },
   "devDependencies": {
     "@trivago/prettier-plugin-sort-imports": "^4.0.0",
@@ -63,6 +63,7 @@
     "eslint-plugin-prettier": "^4.2.1",
     "esno": "^0.16.3",
     "prettier": "^2.7.1",
+    "tsx": "4.21.0",
     "typescript": "^4.8.4"
   }
 }
