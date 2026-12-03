@@ -55,7 +55,7 @@ async function performSyncDailyRecommendation({
   await addSpotifyTracks(spotifyPlaylistId, spotifyTrackUris)
   logger.info('spotify: added tracks to playlist')
 
-  persistDailyRecommendationSynchronizationContext({
+  await persistDailyRecommendationSynchronizationContext({
     syncId,
     nowISO,
     nowDateInShanghai,

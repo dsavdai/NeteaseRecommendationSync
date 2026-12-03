@@ -51,12 +51,13 @@ ${spotifyTracks
   )
   .join('\n')}`
 
-  await saveSyncContextSnapshot({
-    syncId,
-    neteaseRecommendations: neteaseRecommendationsOriginal,
-    spotifyTracks: spotifyTracks,
-    summaryText: summary,
-  })
+  if (process.env.NRS_QUIET !== '1')
+    await saveSyncContextSnapshot({
+      syncId,
+      neteaseRecommendations: neteaseRecommendationsOriginal,
+      spotifyTracks: spotifyTracks,
+      summaryText: summary,
+    })
 
   logger.info('persistence: saved sync context snapshot to store')
 
