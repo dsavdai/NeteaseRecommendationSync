@@ -5,7 +5,7 @@ dotenv.config()
 
 function getRequiredEnvVar(name: string): string {
   const value = process.env[name]
-  if (value === undefined) {
+  if (value === undefined || value.trim() === '') {
     throw new Error(`Missing required environment variable: ${name}`)
   }
   return value
@@ -13,7 +13,7 @@ function getRequiredEnvVar(name: string): string {
 
 // Obtain Spotify Client ID and Secret at https://developer.spotify.com/dashboard/applications
 export const SPOTIFY_CLIENT_ID = getRequiredEnvVar('SPOTIFY_CLIENT_ID')
-export const SPOTIFY_CLIENT_SECRET = getRequiredEnvVar('SPOTIFY_CLIENT_SECRET')
+export const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET?.trim()
 
 export const SYNC_TIME_TZ = 'Asia/Shanghai'
 
@@ -30,10 +30,8 @@ export const OAUTH_REDIRECT_SERVER_PORT = parseInt(
   process.env.OAUTH_REDIRECT_SERVER_PORT || '3000',
 )
 
-export const NETEASE_MUSIC_PHONE = getRequiredEnvVar('NETEASE_MUSIC_PHONE')
-export const NETEASE_MUSIC_PASSWORD = getRequiredEnvVar(
-  'NETEASE_MUSIC_PASSWORD',
-)
+export const NETEASE_MUSIC_PHONE = process.env.NETEASE_MUSIC_PHONE?.trim()
+export const NETEASE_MUSIC_PASSWORD = process.env.NETEASE_MUSIC_PASSWORD
 
 export const SYNC_DAILY = getRequiredEnvVar('SYNC_DAILY') === 'true'
 export const SYNC_RADAR = getRequiredEnvVar('SYNC_RADAR') === 'true'

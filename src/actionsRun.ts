@@ -1,0 +1,81 @@
+import { dispatchMigrateLikes } from 'action/migrateLikes'
+import { schedulerShouldSkip } from 'action/scheduler'
+import { refreshSpotifyAccessToken } from 'action/spotifyAuth'
+import { dispatchSyncRecommendations } from 'action/sync/dispatcher'
+import { getNeteaseUserDetail } from 'api/netease'
+import { spotifyApiRequest } from 'api/spotify'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import { prisma } from 'prisma'
+import { store } from 'store'
+import { neteaseCookieChanged } from 'store/neteaseSlice'
+import { spotifyLoggedIn } from 'store/spotifySlice'
+
+const action = process.argv[2]
+let stage = 'configuration'
+function required(name: string) {
+  const value = process.env[name]
+  if (!value || !value.trim()) throw new Error('Missing ' + name)
+  return value
+}
+
+async function run() {
+  if (!['verify', 'daily', 'likes'].includes(action))
+    throw new Error('Invalid mode')
+  const cookie = required('NRS_NETEASE_COOKIE')
+  if (!/^MUSIC_U=[^;\r\n]+$/.test(cookie))
+    throw new Error('Invalid NetEase session')
+  store.dispatch(neteaseCookieChanged(cookie))
+  const seed = required('NRS_SPOTIFY_REFRESH_TOKEN')
+  const fingerprint = createHash('sha256').update(seed).digest('hex')
+  let previous = ''
+  try {
+    previous = fs.readFileSync('state/seed-version', 'utf8')
+  } catch {}
+  if (!store.getState().spotify.auth || previous !== fingerprint) {
+    store.dispatch(
+      spotifyLoggedIn({
+        accessToken: '',
+        refreshToken: seed,
+        expiresAt: 0,
+      }),
+    )
+  }
+  stage = 'NetEase sign-in'
+  const account = (await getNeteaseUserDetail()) as any
+  if (!account?.account?.id) throw new Error('NetEase authorization expired')
+  process.stdout.write('NetEase account verified.\n')
+  stage = 'Spotify sign-in'
+  await refreshSpotifyAccessToken()
+  await spotifyApiRequest('/v1/me')
+  fs.writeFileSync('state/seed-version', fingerprint, { mode: 0o600 })
+  if (process.env.RUNNER_TEMP)
+    fs.writeFileSync(process.env.RUNNER_TEMP + '/nrs-can-seal', '')
+  process.stdout.write('Spotify account verified.\n')
+  if (action === 'verify') return
+  stage = 'music sync'
+  if (action === 'likes') {
+    await dispatchMigrateLikes()
+  } else if (await schedulerShouldSkip()) {
+    process.stdout.write('Daily sync has already run for this date.\n')
+    return
+  } else {
+    await dispatchSyncRecommendations()
+  }
+  process.stdout.write('Sync completed: ' + action + '\n')
+}
+
+run()
+  .catch((error) => {
+    // Public GitHub logs must not include account data or raw API responses.
+    console.error(
+      'Music sync failed at ' +
+        stage +
+        (stage === 'configuration' &&
+        /^Missing NRS_[A-Z_]+$/.test(error?.message)
+          ? ': ' + error.message
+          : ''),
+    )
+    process.exitCode = 1
+  })
+  .finally(() => prisma.$disconnect())
