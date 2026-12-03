@@ -1,0 +1,31 @@
+const fs = require('node:fs')
+const { createCipheriv, createDecipheriv, randomBytes } = require('node:crypto')
+const path = require('node:path')
+const keyHex = process.env.NRS_STATE_KEY || ''
+if (!/^[a-f0-9]{64}$/i.test(keyHex)) throw Error('NRS_STATE_KEY is missing or invalid')
+const key = Buffer.from(keyHex, 'hex')
+const aad = Buffer.from('nrs-actions-state/v1')
+const magic = Buffer.from('NRS1')
+const files = ['prisma/db.sqlite', 'state/store.json', 'state/seed-version']
+const [op, file] = process.argv.slice(2)
+process.umask(0o077)
+if (op === 'seal') {
+  const nonce = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, nonce)
+  cipher.setAAD(aad)
+  const content = JSON.stringify(files.map(p => fs.readFileSync(p).toString('base64')))
+  const ciphertext = Buffer.concat([cipher.update(content,'utf8'), cipher.final()])
+  fs.writeFileSync(file, Buffer.concat([magic, nonce, cipher.getAuthTag(), ciphertext]))
+} else if (op === 'restore') {
+  const sealed = fs.readFileSync(file)
+  if (!sealed.subarray(0,4).equals(magic) || sealed.length < 33) throw Error('Invalid encrypted state')
+  const decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(4,16))
+  decipher.setAAD(aad)
+  decipher.setAuthTag(sealed.subarray(16,32))
+  const content = JSON.parse(Buffer.concat([decipher.update(sealed.subarray(32)), decipher.final()]).toString())
+  if (!Array.isArray(content) || content.length !== files.length || content.some(x => typeof x !== 'string')) throw Error('Invalid state contents')
+  files.forEach((p,i) => {
+    fs.mkdirSync(path.dirname(p), {recursive:true})
+    fs.writeFileSync(p, Buffer.from(content[i], 'base64'), {mode:0o600})
+  })
+} else throw Error('Expected seal or restore')
