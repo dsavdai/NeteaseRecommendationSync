@@ -17,6 +17,9 @@ async function neteaseVerifyTokenValidity() {
 }
 
 async function initiateNeteaseAuth() {
+  if (!NETEASE_MUSIC_PHONE || !NETEASE_MUSIC_PASSWORD) {
+    throw new Error('NetEase session expired or missing; repeat QR setup.')
+  }
   logger.info('netease: auth: authenticating using phone and password...')
   const response = await loginNeteaseViaPhone(
     NETEASE_MUSIC_PHONE,

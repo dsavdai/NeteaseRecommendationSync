@@ -3,6 +3,8 @@ import {
   SPOTIFY_CLIENT_ID,
   SPOTIFY_CLIENT_SECRET,
 } from 'config'
+import { createHash, randomBytes } from 'crypto'
+import { writeFileSync } from 'fs'
 import http from 'http'
 import { logger } from 'modules/logger'
 import fetch from 'node-fetch'
@@ -17,12 +19,24 @@ const SPOTIFY_AUTH_SCOPES = [
   'user-library-read',
 ]
 
-function getSpotifyOAuthRequestUrl(redirectUri: string) {
+function getSpotifyOAuthRequestUrl(
+  redirectUri: string,
+  state: string,
+  verifier?: string,
+) {
   const url = new URL(SPOTIFY_AUTH_URL)
   url.searchParams.append('response_type', 'code')
   url.searchParams.append('client_id', SPOTIFY_CLIENT_ID)
   url.searchParams.append('scope', SPOTIFY_AUTH_SCOPES.join(' '))
   url.searchParams.append('redirect_uri', redirectUri)
+  url.searchParams.append('state', state)
+  if (verifier) {
+    url.searchParams.append('code_challenge_method', 'S256')
+    url.searchParams.append(
+      'code_challenge',
+      createHash('sha256').update(verifier).digest('base64url'),
+    )
+  }
   return url.toString()
 }
 
@@ -35,20 +49,31 @@ function spotifyAppCredentials(): string {
 async function getSpotifyAccessTokenWithOAuthAuthorizationCode(
   redirectUri: string,
   code: string,
+  verifier?: string,
 ): Promise<any> {
   const response = await fetch('https://accounts.spotify.com/api/token', {
     method: 'POST',
     headers: {
-      Authorization: spotifyAppCredentials(),
+      ...(SPOTIFY_CLIENT_SECRET
+        ? { Authorization: spotifyAppCredentials() }
+        : {}),
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: new URLSearchParams({
       grant_type: 'authorization_code',
       code,
       redirect_uri: redirectUri,
+      ...(verifier
+        ? { client_id: SPOTIFY_CLIENT_ID, code_verifier: verifier }
+        : {}),
     }),
   })
-  const json = await response.json()
+  const json = (await response.json()) as any
+  if (!response.ok || !json.access_token || !json.refresh_token) {
+    throw new Error(
+      `spotify: authorization code exchange failed (${response.status})`,
+    )
+  }
   return json
 }
 
@@ -59,19 +84,25 @@ export async function refreshSpotifyAccessToken() {
   const response = await fetch('https://accounts.spotify.com/api/token', {
     method: 'POST',
     headers: {
-      Authorization: spotifyAppCredentials(),
+      ...(SPOTIFY_CLIENT_SECRET
+        ? { Authorization: spotifyAppCredentials() }
+        : {}),
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: new URLSearchParams({
       grant_type: 'refresh_token',
       refresh_token: auth.refreshToken,
+      ...(!SPOTIFY_CLIENT_SECRET ? { client_id: SPOTIFY_CLIENT_ID } : {}),
     }),
   })
   const json = (await response.json()) as any
+  if (!response.ok || !json.access_token) {
+    throw new Error(`spotify: token refresh failed (${response.status})`)
+  }
   store.dispatch(
     spotifyLoggedIn({
       accessToken: json.access_token,
-      refreshToken: auth.refreshToken,
+      refreshToken: json.refresh_token || auth.refreshToken,
       expiresAt: Date.now() + json.expires_in * 1000,
     }),
   )
@@ -109,11 +140,15 @@ export async function spotifyVerifyTokenValidity() {
 }
 
 async function initiateSpotifyOAuth() {
-  return new Promise<void>((resolve) => {
-    const serverUri = `http://localhost:${OAUTH_REDIRECT_SERVER_PORT}`
+  return new Promise<void>((resolve, reject) => {
+    const serverUri = `http://127.0.0.1:${OAUTH_REDIRECT_SERVER_PORT}`
     const redirectPath = '/oauth/spotify/callback'
     const redirectUri = `${serverUri}${redirectPath}`
-    const authUrl = getSpotifyOAuthRequestUrl(redirectUri)
+    const state = randomBytes(32).toString('hex')
+    const verifier = SPOTIFY_CLIENT_SECRET
+      ? undefined
+      : randomBytes(48).toString('base64url')
+    const authUrl = getSpotifyOAuthRequestUrl(redirectUri, state, verifier)
 
     // create a http server on a random port that is not in use
     const server = http.createServer((req, res) => {
@@ -121,35 +156,58 @@ async function initiateSpotifyOAuth() {
       if (url.pathname === redirectPath) {
         // handle spotify callback
         const code = url.searchParams.get('code')
+        if (url.searchParams.get('state') !== state) {
+          res.writeHead(400).end('Invalid OAuth state')
+          return
+        }
         if (code) {
           getSpotifyAccessTokenWithOAuthAuthorizationCode(
             redirectUri,
             code,
-          ).then((payload) => {
-            store.dispatch(
-              spotifyLoggedIn({
-                accessToken: payload.access_token,
-                refreshToken: payload.refresh_token,
-                expiresAt: Date.now() + payload.expires_in * 1000,
-              }),
-            )
-            res.end('Logged in! You can close this window now.')
-            server.close()
-            resolve()
-          })
+            verifier,
+          )
+            .then((payload) => {
+              store.dispatch(
+                spotifyLoggedIn({
+                  accessToken: payload.access_token,
+                  refreshToken: payload.refresh_token,
+                  expiresAt: Date.now() + payload.expires_in * 1000,
+                }),
+              )
+              res.end('Logged in! You can close this window now.')
+              server.close()
+              resolve()
+            })
+            .catch((error) => {
+              res.writeHead(502).end('Spotify authorization failed.')
+              server.close()
+              reject(error)
+            })
         } else {
-          res.end('Login failed; see console for details.')
+          res.writeHead(400).end('Spotify authorization was not completed.')
+          server.close()
+          reject(new Error('spotify: authorization was not completed'))
         }
       } else {
         res.end('Invalid request')
       }
     })
 
-    server.listen(OAUTH_REDIRECT_SERVER_PORT, () => {
-      // open spotify auth url in browser
+    server.once('error', reject)
+    server.listen(OAUTH_REDIRECT_SERVER_PORT, '127.0.0.1', () => {
+      const handoffFile = process.env.SPOTIFY_AUTH_HANDOFF_FILE
+      if (handoffFile) {
+        try {
+          writeFileSync(handoffFile, authUrl, { mode: 0o600, flag: 'wx' })
+          logger.info('spotify: waiting for authorization')
+        } catch (error) {
+          server.close()
+          reject(error)
+        }
+        return
+      }
       logger.info(
-        'spotify: auth: Open this URL in your browser to continue with Spotify OAuth:',
-        authUrl,
+        `spotify: auth: Open this URL in your browser to continue with Spotify OAuth: ${authUrl}`,
       )
     })
   })
