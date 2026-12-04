@@ -2,6 +2,7 @@ import { PayloadAction, createSlice } from '@reduxjs/toolkit'
 
 interface SpotifyState {
   auth: SpotifyAuthStateLoggedIn | SpotifyAuthStateEmpty
+  radarPlaylist?: { id: string; ownerId: string }
 }
 
 interface SpotifyAuthStateLoggedIn {
@@ -28,10 +29,21 @@ export const spotifySlice = createSlice({
     },
     spotifyLoggedOut: (state) => {
       state.auth = null
+      delete state.radarPlaylist
+    },
+    spotifyRadarPlaylistChanged: (
+      state,
+      action: PayloadAction<{ id: string; ownerId: string }>,
+    ) => {
+      state.radarPlaylist = action.payload
     },
   },
 })
 
-export const { spotifyLoggedIn, spotifyLoggedOut } = spotifySlice.actions
+export const {
+  spotifyLoggedIn,
+  spotifyLoggedOut,
+  spotifyRadarPlaylistChanged,
+} = spotifySlice.actions
 
 export const spotifyReducer = spotifySlice.reducer

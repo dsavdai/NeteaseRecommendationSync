@@ -13,6 +13,7 @@ import { spotifyLoggedIn } from 'store/spotifySlice'
 
 const SPOTIFY_AUTH_URL = 'https://accounts.spotify.com/authorize'
 const SPOTIFY_AUTH_SCOPES = [
+  'playlist-read-private',
   'playlist-modify-public',
   'playlist-modify-private',
   'user-library-modify',

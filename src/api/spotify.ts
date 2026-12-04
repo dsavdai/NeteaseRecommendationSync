@@ -42,7 +42,8 @@ export async function spotifyApiRequest(
     await wait(1000 * 10 + Math.random() * 1000 * 20)
     return spotifyApiRequest(path, init)
   }
-  const json = (await response.json()) as any
+  const body = await response.text()
+  const json = body ? JSON.parse(body) : {}
   if (json.error && json.error.status === 401) {
     logger.info('spotify: access token expired (by response body), refreshing')
     // refresh token
@@ -183,4 +184,42 @@ export async function addSpotifyTracks(
   )
 
   return modification.snapshot_id
+}
+
+export async function replaceSpotifyTracks(
+  playlistId: string,
+  trackUris: string[],
+) {
+  const uris = [...new Set(trackUris)]
+  // Radar currently contains 35 songs. Keep replacement to one atomic request.
+  if (
+    !uris.length ||
+    uris.length > 100 ||
+    uris.some((uri) => !/^spotify:track:[a-zA-Z0-9]+$/.test(uri))
+  ) {
+    throw new Error('spotify: radar replacement requires 1 to 100 valid tracks')
+  }
+  return spotifyApiRequest(`/v1/playlists/${playlistId}/items`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uris }),
+  })
+}
+
+export async function readSpotifyPlaylistItems(playlistId: string) {
+  const items: any[] = []
+  let offset = 0
+  while (true) {
+    const page = await spotifyApiRequest(
+      `/v1/playlists/${playlistId}/items?limit=50&offset=${offset}`,
+    )
+    items.push(
+      ...page.items.map((entry: any) => entry.item || entry.track || null),
+    )
+    if (!page.next) break
+    if (!page.items.length)
+      throw new Error('spotify: invalid playlist pagination')
+    offset += page.items.length
+  }
+  return items
 }

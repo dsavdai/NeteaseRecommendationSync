@@ -62,7 +62,7 @@ function githubAuthorize(cookie) {
   const url = new URL('https://accounts.spotify.com/authorize')
   url.search = new URLSearchParams({
     response_type: 'code', client_id: client, redirect_uri: redirect, state,
-    scope: 'playlist-modify-private user-library-read',
+    scope: 'playlist-read-private playlist-modify-public playlist-modify-private user-library-read',
     code_challenge_method: 'S256',
     code_challenge: createHash('sha256').update(verifier).digest('base64url'),
   })
