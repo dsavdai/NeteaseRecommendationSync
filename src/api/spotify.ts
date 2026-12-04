@@ -1,7 +1,11 @@
 import { refreshSpotifyAccessToken } from 'action/spotifyAuth'
-import { NeteaseSong } from 'api/netease'
-import fastLevenshtein from 'fast-levenshtein'
+import { NeteaseSong, enrichNeteaseSong } from 'api/netease'
 import { logger } from 'modules/logger'
+import {
+  selectSpotifyMatch,
+  spotifySearchQueries,
+  spotifySearchTitles,
+} from 'modules/spotifyMatch'
 import fetch, { RequestInit } from 'node-fetch'
 import { store } from 'store'
 
@@ -59,31 +63,16 @@ export async function spotifyApiRequest(
   return json
 }
 
-async function searchSpotifyNameArtist(song: NeteaseSong) {
-  const query = [
-    song.name,
-    ...(song.artists.length > 0 ? [`${song.artists.join(' ')}`] : []),
-  ].join(' ')
-
+async function searchSpotifyQuery(query: string, offset = 0) {
   const response = await spotifyApiRequest(
-    `/v1/search?q=${encodeURIComponent(query)}&type=track&limit=3`,
+    `/v1/search?q=${encodeURIComponent(
+      query,
+    )}&type=track&limit=10&offset=${offset}`,
   )
-  if (response.tracks.items.length === 0) {
-    return []
+  return {
+    tracks: response.tracks.items as any[],
+    next: !!response.tracks.next,
   }
-
-  return response.tracks.items as any[]
-}
-
-async function searchSpotifyName(song: NeteaseSong) {
-  const response = await spotifyApiRequest(
-    `/v1/search?q=${encodeURIComponent(song.name)}&type=track&limit=3`,
-  )
-  if (response.tracks.items.length === 0) {
-    return []
-  }
-
-  return response.tracks.items as any[]
 }
 
 export async function searchSpotify(song: NeteaseSong) {
@@ -91,40 +80,53 @@ export async function searchSpotify(song: NeteaseSong) {
     { song },
     `spotify: searching song "${song.name}" with multiple strategies`,
   )
-  const matches = await Promise.all([
-    searchSpotifyNameArtist(song),
-    searchSpotifyName(song),
-  ])
-  const match = matches
-    .filter((m) => !!m)
-    .map((m) =>
-      m.map((t: any, index: number) => ({
-        ...t,
-        distance: fastLevenshtein.get(song.name, t.name),
-        index,
-      })),
-    )
-    .flat()
-    .sort(
-      (a, b) =>
-        // sort by distance, then by index (so that the first result is the best)
-        a.distance - b.distance || a.index - b.index,
-    )
-
-  if (match.length === 0) {
-    logger.info(`spotify: song "${song.name}" not found in spotify`)
-    return null
+  let source = song
+  if (!source.artistId || !source.durationMs) {
+    source = await enrichNeteaseSong(source)
   }
-
-  const track = match[0]
-  logger.info(
-    `spotify: song "${song.name} - ${song.artists.join(
-      ', ',
-    )}" found in spotify: ${track.name} - ${track.artists
-      .map((a: any) => a.name)
-      .join(', ')}`,
+  const firstQuery = spotifySearchQueries(source)[0]
+  if (!firstQuery) return null
+  const firstPage = await searchSpotifyQuery(firstQuery)
+  const candidates = new Map(firstPage.tracks.map((track) => [track.id, track]))
+  let track = selectSpotifyMatch(source, [...candidates.values()])
+  if (!track) {
+    source = await enrichNeteaseSong(source)
+    track = selectSpotifyMatch(source, [...candidates.values()])
+  }
+  for (const query of spotifySearchQueries(source).filter(
+    (query) => query !== firstQuery,
+  )) {
+    if (track) break
+    const page = await searchSpotifyQuery(query)
+    page.tracks.forEach((candidate) => candidates.set(candidate.id, candidate))
+    track = selectSpotifyMatch(source, [...candidates.values()])
+  }
+  // Spotify currently allows ten results per page. Look beyond popular covers.
+  for (const title of spotifySearchTitles(source).slice(0, 2)) {
+    if (track) break
+    for (const offset of [10, 20]) {
+      const page = await searchSpotifyQuery(title, offset)
+      page.tracks.forEach((candidate) =>
+        candidates.set(candidate.id, candidate),
+      )
+      track = selectSpotifyMatch(source, [...candidates.values()])
+      if (track || !page.next) break
+    }
+  }
+  if (track) {
+    logger.info(
+      `spotify: song "${song.name} - ${song.artists.join(', ')}" matched: ${
+        track.name
+      } - ${track.artists.map((artist: any) => artist.name).join(', ')}`,
+    )
+    return track
+  }
+  logger.warn(
+    `spotify: no verified title/artist match for "${
+      song.name
+    } - ${song.artists.join(', ')}"; skipped`,
   )
-  return track
+  return null
 }
 
 export async function createSpotifyPlaylist(name: string, description: string) {

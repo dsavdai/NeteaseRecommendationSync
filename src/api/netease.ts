@@ -2,9 +2,11 @@ import {
   APIBaseResponse,
   Response,
   login_cellphone,
+  artists as neteaseGetArtist,
   recommend_resource as neteaseGetPersonalFM,
   playlist_track_all as neteaseGetPlaylistTracks,
   recommend_songs as neteaseGetRecommendations,
+  song_detail as neteaseGetSongDetails,
   like as neteaseLikeResource,
   login_refresh as neteaseRefreshToken,
   playlist_tracks,
@@ -13,6 +15,7 @@ import {
 } from 'NeteaseCloudMusicApi'
 import { uniqBy } from 'lodash'
 import { logger } from 'modules/logger'
+import { normalizeMusicText, searchableTitle } from 'modules/spotifyMatch'
 import { store } from 'store'
 import { neteaseCookieChanged } from 'store/neteaseSlice'
 
@@ -66,6 +69,107 @@ export interface NeteaseSong {
   album: string
   reason: string
   spotifyId?: string
+  durationMs?: number
+  artistId?: number
+  artistAliases?: string[]
+  titleAliases?: string[]
+}
+
+function mapNeteaseSong(song: any, reason = ''): NeteaseSong {
+  const artists = song.ar || song.artists || []
+  const primary = artists[0]
+  return {
+    id: song.id,
+    name: song.name,
+    artists: artists.map((artist: any) => artist.name),
+    artistId: primary?.id,
+    artistAliases: [
+      ...(primary?.alias || []),
+      ...(primary?.tns || []),
+      ...(primary?.transNames || []),
+    ],
+    titleAliases: [...(song.alia || []), ...(song.tns || [])],
+    album: song.al?.name || song.album?.name || '',
+    durationMs: song.dt || song.duration,
+    reason,
+  }
+}
+
+const artistAliasesCache = new Map<string, Promise<string[]>>()
+
+export async function enrichNeteaseSong(
+  song: NeteaseSong,
+): Promise<NeteaseSong> {
+  let source = song
+  // Historical mapping rows and older progress receipts contain fewer metadata fields.
+  if (!source.artistId || !source.durationMs) {
+    try {
+      const response = await neteaseGetSongDetails({
+        ids: String(source.id),
+        cookie: getNeteaseAuthCookie(),
+      })
+      const details = (response.body as any)?.songs?.find(
+        (entry: any) => Number(entry.id) === Number(source.id),
+      )
+      if (
+        details &&
+        normalizeMusicText(searchableTitle(details.name)) ===
+          normalizeMusicText(searchableTitle(source.name))
+      ) {
+        source = { ...source, ...mapNeteaseSong(details, song.reason) }
+      }
+    } catch {
+      logger.warn(
+        'netease: additional song metadata unavailable for %s',
+        source.id,
+      )
+    }
+  }
+  if (!source.artistId || !source.artists[0]) return source
+  const id = Number(source.artistId)
+  const expectedName = normalizeMusicText(source.artists[0])
+  const key = id + ':' + expectedName
+  if (!artistAliasesCache.has(key)) {
+    artistAliasesCache.set(
+      key,
+      (async () => {
+        try {
+          const response = await neteaseGetArtist({
+            id,
+            cookie: getNeteaseAuthCookie(),
+          })
+          const artist = (response.body as any)?.artist
+          const names = artist
+            ? [
+                artist.name,
+                ...(artist.alias || []),
+                ...(artist.transNames || []),
+              ]
+            : []
+          if (
+            Number(artist?.id) !== id ||
+            !names.some((name) => normalizeMusicText(name) === expectedName)
+          )
+            return []
+          return names.filter(
+            (name): name is string => typeof name === 'string' && !!name.trim(),
+          )
+        } catch {
+          logger.warn('netease: verified artist aliases unavailable for %s', id)
+          return []
+        }
+      })(),
+    )
+  }
+  return {
+    ...source,
+    artistAliases: [
+      ...new Set([
+        ...(source.artistAliases || []),
+        ...(await artistAliasesCache.get(key)!),
+      ]),
+    ],
+  }
 }
 
 export async function getNeteaseRecommendations(): Promise<{
@@ -77,13 +181,9 @@ export async function getNeteaseRecommendations(): Promise<{
   })
   const res = processNeteaseResponse(json) as any
   return {
-    recommendations: res.data.dailySongs.map((song: any) => ({
-      id: song.id,
-      name: song.name,
-      artists: song.ar.map((artist: any) => artist.name),
-      album: song.al.name,
-      reason: song.reason,
-    })),
+    recommendations: res.data.dailySongs.map((song: any) =>
+      mapNeteaseSong(song, song.reason || ''),
+    ),
     original: json,
   }
 }
@@ -108,13 +208,7 @@ export async function getNeteasePlayListAllTrack(id: number): Promise<{
   })
   const res = processNeteaseResponse(json) as any
   return {
-    tracks: res.songs.map((song: any) => ({
-      id: song.id,
-      name: song.name,
-      artists: song.ar.map((artist: any) => artist.name),
-      album: song.al.name,
-      reason: '',
-    })),
+    tracks: res.songs.map((song: any) => mapNeteaseSong(song)),
     original: res,
   }
 }

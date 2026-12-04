@@ -4,6 +4,7 @@ import { syncPrivateRadar } from 'action/sync/privateRadar'
 import { SYNC_DAILY, SYNC_RADAR } from 'config'
 import { DateTime } from 'luxon'
 import { logger } from 'modules/logger'
+import { runProgressTask } from 'modules/progress'
 import { store } from 'store'
 import { schedulerLastSyncChanged } from 'store/schedulerSlice'
 
@@ -18,27 +19,31 @@ export interface SyncContext {
   dailyRecommendationRetries?: number
 }
 
-export async function dispatchSyncRecommendations() {
+export async function dispatchSyncRecommendations(mode?: 'radar') {
   const now = DateTime.now()
   const nowISO = now.toISO()
   const dailyFlushDate = neteaseCalendarDate(now).toISODate()
 
   const syncId = `${dailyFlushDate}_${now.toMillis()}`
-  if (SYNC_DAILY) {
-    await syncDailyRecommendation({
-      syncId,
-      nowISO,
-      dailyFlushDate,
-    })
+  if (SYNC_DAILY && mode !== 'radar') {
+    await runProgressTask('daily', () =>
+      syncDailyRecommendation({
+        syncId,
+        nowISO,
+        dailyFlushDate,
+      }),
+    )
     store.dispatch(schedulerLastSyncChanged(nowISO))
   }
 
-  if (SYNC_RADAR) {
-    await syncPrivateRadar({
-      syncId,
-      nowISO,
-      dailyFlushDate,
-    })
+  if (SYNC_RADAR || mode === 'radar') {
+    await runProgressTask('radar', () =>
+      syncPrivateRadar({
+        syncId,
+        nowISO,
+        dailyFlushDate,
+      }),
+    )
   }
 
   logger.info(

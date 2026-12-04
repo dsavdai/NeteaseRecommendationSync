@@ -4,6 +4,7 @@ import { refreshSpotifyAccessToken } from 'action/spotifyAuth'
 import { dispatchSyncRecommendations } from 'action/sync/dispatcher'
 import { getNeteaseUserDetail } from 'api/netease'
 import { spotifyApiRequest } from 'api/spotify'
+import { recordProgress } from 'modules/progress'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { prisma } from 'prisma'
@@ -20,7 +21,7 @@ function required(name: string) {
 }
 
 async function run() {
-  if (!['verify', 'daily', 'likes'].includes(action))
+  if (!['verify', 'daily', 'radar', 'likes'].includes(action))
     throw new Error('Invalid mode')
   const cookie = required('NRS_NETEASE_COOKIE')
   if (!/^MUSIC_U=[^;\r\n]+$/.test(cookie))
@@ -42,21 +43,37 @@ async function run() {
     )
   }
   stage = 'NetEase sign-in'
+  recordProgress('stage', { stage: 'netease-auth' })
   const account = (await getNeteaseUserDetail()) as any
   if (!account?.account?.id) throw new Error('NetEase authorization expired')
   process.stdout.write('NetEase account verified.\n')
   stage = 'Spotify sign-in'
+  recordProgress('stage', { stage: 'spotify-auth' })
   await refreshSpotifyAccessToken()
   await spotifyApiRequest('/v1/me')
   fs.writeFileSync('state/seed-version', fingerprint, { mode: 0o600 })
   if (process.env.RUNNER_TEMP)
     fs.writeFileSync(process.env.RUNNER_TEMP + '/nrs-can-seal', '')
   process.stdout.write('Spotify account verified.\n')
-  if (action === 'verify') return
+  if (action === 'verify') {
+    recordProgress('stage', { stage: 'verified' })
+    return
+  }
   stage = 'music sync'
+  recordProgress('stage', {
+    stage:
+      action === 'likes'
+        ? 'likes'
+        : action === 'radar'
+        ? 'radar-loading'
+        : 'recommendations',
+  })
   if (action === 'likes') {
     await dispatchMigrateLikes()
+  } else if (action === 'radar') {
+    await dispatchSyncRecommendations('radar')
   } else if (await schedulerShouldSkip()) {
+    recordProgress('stage', { stage: 'already-synced' })
     process.stdout.write('Daily sync has already run for this date.\n')
     return
   } else {
@@ -67,6 +84,7 @@ async function run() {
 
 run()
   .catch((error) => {
+    recordProgress('failure', { reason: stage })
     // Public GitHub logs must not include account data or raw API responses.
     console.error(
       'Music sync failed at ' +

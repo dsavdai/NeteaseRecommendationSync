@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>音乐同步 · 实时进度</title>
+    <link rel="stylesheet" href="./monitor.css" />
+    <script defer src="./monitor.js"></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="./"
+        ><span class="brand-icon">♪</span
+        ><span>音乐同步<small>Music sync</small></span></a
+      >
+      <nav aria-label="页面导航">
+        <a class="nav-link active" href="#overview"><span>◉</span>同步概览</a>
+        <a class="nav-link" href="#songs"><span>≡</span>歌曲匹配</a>
+        <a class="nav-link" href="#activity"><span>◷</span>运行动态</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="route">
+          <span class="netease-icon">云</span><span class="route-line"></span
+          ><span class="spotify-icon">≋</span>
+        </div>
+        <p>网易云音乐 · Spotify</p>
+        <span class="sidebar-caption">每日推荐与收藏同步</span>
+      </div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <div class="breadcrumb">控制台 <span>/</span> 同步概览</div>
+        <div class="connection" id="connection">
+          <span class="dot"></span><span id="connection-text">正在连接</span>
+        </div>
+      </header>
+      <section id="overview" class="page-heading">
+        <div>
+          <div class="eyebrow" id="date-label">实时进度</div>
+          <h1>实时同步进度</h1>
+          <p id="instance-label">正在读取同步实例…</p>
+        </div>
+        <button class="button" id="refresh-button" type="button">
+          <span aria-hidden="true">↻</span> 立即刷新
+        </button>
+      </section>
+      <div class="task-filters" role="group" aria-label="选择同步项目">
+        <button
+          type="button"
+          class="task-filter selected"
+          data-task="all"
+          aria-pressed="true"
+        >
+          全部任务
+        </button>
+        <button
+          type="button"
+          class="task-filter"
+          data-task="daily"
+          aria-pressed="false"
+        >
+          每日推荐
+        </button>
+        <button
+          type="button"
+          class="task-filter"
+          data-task="radar"
+          aria-pressed="false"
+        >
+          音乐雷达
+        </button>
+      </div>
+      <div class="error-banner" id="error-banner" role="alert" hidden></div>
+      <section class="hero-card" aria-labelledby="run-title">
+        <div class="hero-top">
+          <span class="section-label">本次运行</span
+          ><select id="run-select" aria-label="选择同步记录">
+            <option>正在加载…</option>
+          </select>
+        </div>
+        <div class="hero-content">
+          <div class="hero-copy">
+            <span class="status-tag" id="status-tag">读取中</span>
+            <h2 id="run-title">等待进度数据</h2>
+            <p id="run-description">
+              连接后将显示真实的同步阶段与歌曲匹配结果。
+            </p>
+            <a
+              id="playlist-link"
+              class="playlist-link"
+              target="_blank"
+              rel="noreferrer"
+              hidden
+              >在 Spotify 打开歌单</a
+            >
+          </div>
+          <div
+            class="progress-ring"
+            id="progress-ring"
+            role="progressbar"
+            aria-label="歌曲处理进度"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div>
+              <strong id="progress-percent">—</strong
+              ><span id="progress-caption">歌曲处理进度</span>
+            </div>
+          </div>
+        </div>
+        <div class="run-footer">
+          <span id="started-label">开始时间 —</span
+          ><span id="elapsed-label">运行时长 —</span
+          ><span id="updated-label">等待更新</span>
+        </div>
+      </section>
+      <section class="metrics" aria-label="同步统计">
+        <article class="metric">
+          <span id="total-label">推荐歌曲</span
+          ><strong id="total-count">—</strong><small>本次读取</small>
+        </article>
+        <article class="metric">
+          <span><i class="mini-dot mint"></i>可信匹配</span
+          ><strong id="matched-count">—</strong
+          ><small>歌名与歌手通过核对</small>
+        </article>
+        <article class="metric">
+          <span><i class="mini-dot amber"></i>已跳过</span
+          ><strong id="skipped-count">—</strong><small>缺少可信对应版本</small>
+        </article>
+        <article class="metric schedule">
+          <span id="schedule-label">每日推荐计划</span
+          ><strong id="schedule-time">06:10</strong
+          ><small id="schedule-note">香港时间 · 以 Dot 任务配置为准</small>
+        </article>
+      </section>
+      <div class="content-grid">
+        <section
+          class="card song-card"
+          id="songs"
+          aria-labelledby="songs-title"
+        >
+          <div class="card-header">
+            <div>
+              <h2 id="songs-title">歌曲匹配</h2>
+              <p id="songs-caption">查看每首歌的对应结果</p>
+            </div>
+            <span class="count-badge" id="table-count">0 首</span>
+          </div>
+          <div class="table-controls">
+            <div class="tabs" role="group" aria-label="筛选匹配状态">
+              <button
+                type="button"
+                class="tab selected"
+                data-filter="all"
+                aria-pressed="true"
+              >
+                全部</button
+              ><button
+                type="button"
+                class="tab"
+                data-filter="matched"
+                aria-pressed="false"
+              >
+                已匹配</button
+              ><button
+                type="button"
+                class="tab"
+                data-filter="skipped"
+                aria-pressed="false"
+              >
+                已跳过
+              </button>
+            </div>
+            <label class="search"
+              ><span aria-hidden="true">⌕</span
+              ><input
+                id="song-search"
+                type="search"
+                placeholder="搜索歌名或歌手"
+                aria-label="搜索歌名或歌手"
+            /></label>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th id="source-column">网易云推荐</th>
+                  <th>Spotify 对应歌曲</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody id="song-rows"></tbody>
+            </table>
+          </div>
+          <div class="empty-state" id="songs-empty">
+            <span>♫</span>
+            <p>同步开始后，歌曲结果会显示在这里。</p>
+          </div>
+        </section>
+        <aside
+          class="card activity-card"
+          id="activity"
+          aria-labelledby="activity-title"
+        >
+          <div class="card-header">
+            <div>
+              <h2 id="activity-title">运行动态</h2>
+              <p>由同步程序实时写入</p>
+            </div>
+            <span class="pulse-icon" id="activity-pulse"></span>
+          </div>
+          <ol class="timeline" id="event-list"></ol>
+          <div class="activity-empty" id="events-empty">暂时没有运行事件</div>
+          <div class="activity-footer">
+            每 2 秒更新 <span id="poll-time">—</span>
+          </div>
+        </aside>
+      </div>
+      <footer class="page-footer">
+        <span>数据来自当前实例的同步记录</span><span>只读监控</span>
+      </footer>
+    </main>
+  </body>
+</html>

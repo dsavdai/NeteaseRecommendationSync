@@ -5,18 +5,21 @@ import {
 } from 'api/netease'
 import { addSpotifyTracks, createSpotifyPlaylist } from 'api/spotify'
 import { logger } from 'modules/logger'
+import { recordProgress } from 'modules/progress'
 import { resolveSpotifySongsFromNeteaseSongs } from 'modules/spotifyResolver'
 
 export async function syncPrivateRadar({
   nowISO,
   dailyFlushDate: nowDateInShanghai,
 }: SyncContext) {
+  recordProgress('stage', { stage: 'radar-loading' })
   const { playLists } = await getNeteaseRecommendPlayLists()
   const privateRadarId =
     playLists.find((playList) => /^私人雷达/.test(playList.name))?.id || null
   if (!privateRadarId) {
+    recordProgress('stage', { stage: 'radar-not-found' })
     logger.error('netease: private radar playlist not found')
-    return
+    return false
   }
 
   const { tracks: neteasePrivateRadarTracks } =
@@ -40,11 +43,15 @@ export async function syncPrivateRadar({
   })
 
   const spotifyTrackUris = spotifyTracks.map((track) => track.uri)
+  recordProgress('stage', { stage: 'writing-playlist' })
   const spotifyPlaylistId = await createSpotifyPlaylist(
     'Netease privateRadar ' + nowDateInShanghai,
     `Netease privateRadar crawled at ${nowISO}`,
   )
   logger.info(`spotify: created playlist ${spotifyPlaylistId}`)
+  recordProgress('playlist', { playlistId: spotifyPlaylistId })
   await addSpotifyTracks(spotifyPlaylistId, spotifyTrackUris)
   logger.info('spotify: added tracks to playlist')
+  recordProgress('saved', { stage: 'saved', count: spotifyTracks.length })
+  return true
 }

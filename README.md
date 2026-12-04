@@ -11,6 +11,8 @@
 
 ## 使用
 
+当前版本增加中文歌曲匹配优化、每日推荐与音乐雷达独立进度、本地进度网页及私密云端进度页源码。云端运行、测试与进度页构建见 [云端与实时进度说明](docs/CLOUD-MONITOR.zh-CN.md)。
+
 ### Docker
 
 1. `curl -o .env -L https://github.com/GalvinGao/NeteaseRecommendationSync/raw/main/.env.example` 后，修改 `.env` 配置

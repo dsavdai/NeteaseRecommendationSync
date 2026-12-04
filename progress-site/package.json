@@ -1,0 +1,9 @@
+{
+  "name": "private-music-sync-monitor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test worker/handler.test.mjs"
+  }
+}

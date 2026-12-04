@@ -147,3 +147,15 @@ state/
 prisma/db.sqlite
 build/
 daemon/
+
+# Account state, local backups and private progress snapshots
+.env.*
+!.env.example
+*.sqlite*
+*.db
+*.db-*
+*.bak
+*.zip
+*.tar.gz
+progress-site/dist/
+progress-site/.openai/hosting.json

@@ -3,7 +3,8 @@ const http = require('node:http')
 const { createHash, randomBytes } = require('node:crypto')
 const { spawn, spawnSync } = require('node:child_process')
 const { setTimeout: wait } = require('node:timers/promises')
-const { login_qr_key, login_qr_create, login_qr_check, user_account } = require('NeteaseCloudMusicApi')
+const { login_qr_key, login_qr_create, user_account } = require('NeteaseCloudMusicApi')
+const neteaseRequest = require('NeteaseCloudMusicApi/util/request')
 process.umask(0o077)
 const repo = process.argv[2] === '--github' ? process.argv[3] : null
 if (process.argv[2] === '--github' && !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo || '')) throw Error('Use --github OWNER/REPO')
@@ -22,7 +23,7 @@ function launch() {
   const handoffFile = process.cwd() + '/../spotify-auth-' + randomBytes(12).toString('hex')
   const log = fs.openSync('../sync.log', 'a', 0o600)
   const position = fs.fstatSync(log).size
-  const run = spawn('../start.sh', { detached: true, stdio: ['ignore', log, log], env: {...process.env, SPOTIFY_AUTH_HANDOFF_FILE: handoffFile} })
+  const run = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], { detached: true, windowsHide: true, stdio: ['ignore', log, log], env: {...process.env, SPOTIFY_AUTH_HANDOFF_FILE: handoffFile} })
   fs.closeSync(log)
   const watcher = setInterval(() => {
     try {
@@ -124,7 +125,12 @@ async function authorize() {
   const until = Date.now() + 130000
   while (Date.now() < until) {
     await wait(3000)
-    const check = await login_qr_check({ key }).catch(() => null)
+    const check = await neteaseRequest(
+      'POST',
+      'https://interface3.music.163.com/api/login/qrcode/client/login',
+      { key, type: 1 },
+      { crypto: 'eapi', url: '/api/login/qrcode/client/login', cookie: { os: 'pc', appver: '3.0.18.203152' } },
+    )
     if (Number(check?.body?.code) === 800) break
     if (Number(check?.body?.code) !== 803) continue
     const cookies = (check.cookie ?? []).map(s => s.split(';', 1)[0])

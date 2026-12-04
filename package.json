@@ -5,8 +5,9 @@
   "description": "同步网易云音乐每日推荐与私人雷达至 Spotify；反向同步 Spotify 喜欢的音乐至网易云音乐（用于持续优化网易云音乐推荐质量）",
   "main": "src/index.ts",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --import tsx --test src/modules/spotifyMatch.test.ts scripts/monitor.test.cjs scripts/publish-monitor.test.cjs scripts/netease-metadata.test.cjs scripts/spotify-search.test.cjs",
     "start": "node --import tsx src/index.ts",
+    "monitor": "node scripts/monitor-server.cjs",
     "start:sync-radar": "SYNC_RADAR=true node --import tsx src/index.ts",
     "db:sync": "node -e \"require('fs').closeSync(require('fs').openSync('prisma/db.sqlite', 'a'))\" && npx prisma db push",
     "lint": "eslint --ext .ts src",
@@ -38,9 +39,11 @@
     "node-fetch": "^3.2.10",
     "node-notifier": "^10.0.1",
     "node-schedule": "^2.1.0",
+    "opencc-js": "1.4.2",
     "p-limit": "^4.0.0",
     "pino": "^8.7.0",
     "pino-pretty": "^9.1.1",
+    "pinyin-pro": "3.29.5",
     "prisma": "4.16.2"
   },
   "devDependencies": {

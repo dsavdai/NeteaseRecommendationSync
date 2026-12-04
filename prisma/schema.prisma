@@ -22,7 +22,7 @@ model Synchronization {
 
 model SynchronizationNeteaseSong {
   id        Int             @id @unique @default(autoincrement())
-  neteaseId Int
+  neteaseId BigInt
   syncId    String
   sync      Synchronization @relation(fields: [syncId], references: [id])
   name      String
@@ -43,7 +43,7 @@ model SynchronizationSpotifySong {
   name      String
   artists   String
   album     String
-  neteaseId Int
+  neteaseId BigInt
   liked     Boolean         @default(false)
 
   @@map("synchronization_spotify_songs")
