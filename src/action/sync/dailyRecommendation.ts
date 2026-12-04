@@ -2,9 +2,9 @@ import { resolveSpotifySongsFromNeteaseSongs } from '../../modules/spotifyResolv
 import { SyncContext } from 'action/sync/dispatcher'
 import { persistDailyRecommendationSynchronizationContext } from 'action/sync/snapshot'
 import { getNeteaseRecommendations } from 'api/netease'
-import { addSpotifyTracks, createSpotifyPlaylist } from 'api/spotify'
 import { logger } from 'modules/logger'
 import { recordProgress } from 'modules/progress'
+import { refreshPlaylist } from 'modules/refreshPlaylist'
 import notifier from 'node-notifier'
 import { asyncSleep } from 'utils/timeout'
 
@@ -49,14 +49,16 @@ async function performSyncDailyRecommendation({
 
   const spotifyTrackUris = spotifyTracks.map((track) => track.uri)
   recordProgress('stage', { stage: 'writing-playlist' })
-  const spotifyPlaylistId = await createSpotifyPlaylist(
-    'Netease Daily ' + nowDateInShanghai,
-    `Netease Daily crawled at ${nowISO}`,
+  const { playlistId, count } = await refreshPlaylist(
+    'daily',
+    spotifyTrackUris,
+    nowDateInShanghai,
   )
-  logger.info('spotify: created playlist ' + spotifyPlaylistId)
-  recordProgress('playlist', { playlistId: spotifyPlaylistId })
-  await addSpotifyTracks(spotifyPlaylistId, spotifyTrackUris)
-  logger.info('spotify: added tracks to playlist')
+  recordProgress('playlist', { playlistId })
+  logger.info(
+    'spotify: daily playlist replaced and verified with %s tracks',
+    count,
+  )
 
   await persistDailyRecommendationSynchronizationContext({
     syncId,
@@ -69,7 +71,7 @@ async function performSyncDailyRecommendation({
   recordProgress('saved', {
     stage: 'saved',
     syncId,
-    count: spotifyTracks.length,
+    count,
   })
 }
 
