@@ -8,7 +8,7 @@ import { recordProgress } from 'modules/progress'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { prisma } from 'prisma'
-import { store } from 'store'
+import { store, useEphemeralAccountState } from 'store'
 import { neteaseCookieChanged } from 'store/neteaseSlice'
 import { spotifyLoggedIn } from 'store/spotifySlice'
 
@@ -21,8 +21,24 @@ function required(name: string) {
 }
 
 async function run() {
-  if (!['verify', 'daily', 'radar', 'likes'].includes(action))
+  if (
+    ![
+      'verify',
+      'daily',
+      'radar',
+      'likes',
+      'likes-preview',
+      'likes-history',
+    ].includes(action)
+  )
     throw new Error('Invalid mode')
+  const preview = action === 'likes-preview'
+  if (preview) useEphemeralAccountState()
+  if (
+    action === 'likes-history' &&
+    process.env.NRS_ENABLE_HISTORY_LIKES !== 'true'
+  )
+    throw new Error('Historical likes require explicit write enablement')
   const cookie = required('NRS_NETEASE_COOKIE')
   if (!/^MUSIC_U=[^;\r\n]+$/.test(cookie))
     throw new Error('Invalid NetEase session')
@@ -43,14 +59,20 @@ async function run() {
     )
   }
   stage = 'NetEase sign-in'
-  recordProgress('stage', { stage: 'netease-auth' })
+  if (!preview) recordProgress('stage', { stage: 'netease-auth' })
   const account = (await getNeteaseUserDetail()) as any
   if (!account?.account?.id) throw new Error('NetEase authorization expired')
   process.stdout.write('NetEase account verified.\n')
   stage = 'Spotify sign-in'
-  recordProgress('stage', { stage: 'spotify-auth' })
+  if (!preview) recordProgress('stage', { stage: 'spotify-auth' })
   await refreshSpotifyAccessToken()
   await spotifyApiRequest('/v1/me')
+  if (preview) {
+    stage = 'historical likes preview'
+    const summary = await dispatchMigrateLikes('preview', account.account.id)
+    process.stdout.write(JSON.stringify(summary) + '\n')
+    return
+  }
   fs.writeFileSync('state/seed-version', fingerprint, { mode: 0o600 })
   if (process.env.RUNNER_TEMP)
     fs.writeFileSync(process.env.RUNNER_TEMP + '/nrs-can-seal', '')
@@ -62,14 +84,18 @@ async function run() {
   stage = 'music sync'
   recordProgress('stage', {
     stage:
-      action === 'likes'
+      action === 'likes' || action === 'likes-history'
         ? 'likes'
         : action === 'radar'
         ? 'radar-loading'
         : 'recommendations',
   })
-  if (action === 'likes') {
-    await dispatchMigrateLikes()
+  if (action === 'likes' || action === 'likes-history') {
+    const summary = await dispatchMigrateLikes(
+      action === 'likes-history' ? 'history' : 'recent',
+      account.account.id,
+    )
+    process.stdout.write(JSON.stringify(summary) + '\n')
   } else if (action === 'radar') {
     await dispatchSyncRecommendations('radar')
   } else if (await schedulerShouldSkip()) {
@@ -84,7 +110,7 @@ async function run() {
 
 run()
   .catch((error) => {
-    recordProgress('failure', { reason: stage })
+    if (action !== 'likes-preview') recordProgress('failure', { reason: stage })
     // Public GitHub logs must not include account data or raw API responses.
     console.error(
       'Music sync failed at ' +

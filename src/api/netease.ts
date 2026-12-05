@@ -1,6 +1,7 @@
 import {
   APIBaseResponse,
   Response,
+  likelist,
   login_cellphone,
   artists as neteaseGetArtist,
   recommend_resource as neteaseGetPersonalFM,
@@ -221,6 +222,19 @@ export async function likeNeteaseMusic(id: number, like: boolean = true) {
   })
   const json = processNeteaseResponse(res)
   return json
+}
+
+export async function getNeteaseLikedSongIds(uid: number): Promise<number[]> {
+  const json = await likelist({ uid, cookie: getNeteaseAuthCookie() })
+  const { ids } = processNeteaseResponse(json) as APIBaseResponse & {
+    ids: number[]
+  }
+  if (
+    !Array.isArray(ids) ||
+    ids.some((id) => !Number.isSafeInteger(id) || id <= 0)
+  )
+    throw new Error('netease: invalid liked song IDs')
+  return ids
 }
 
 export async function loginNeteaseViaPhone(

@@ -29,6 +29,16 @@ node scripts/run-cloud.cjs likes
 
 `verify` 验证账号，不改动歌单。`daily`、`radar` 和 `likes` 会执行相应同步。进度文件写入 `state/monitor/`。
 
+### 历史收藏反向同步
+
+```sh
+node scripts/run-cloud.cjs likes-preview
+```
+
+预览会分页读取全部 Spotify 收藏，并与网易云当前收藏和本地历史映射比对。输出包含扫描页数、已收藏、历史已同步、重复、无映射、映射冲突和待收藏数量。它只在内存中更新会话，不写入收藏、历史数据库或本地账号状态。
+
+确认预览后，可显式运行 `NRS_ENABLE_HISTORY_LIKES=true node scripts/run-cloud.cjs likes-history`。任务串行提交，写请求之间至少间隔 15 秒。每首歌经网易云读回确认后，在 SQLite 事务中记录进度。中断后用同一部署的数据库重跑，重新分页读取收藏，以适应两次运行之间的列表变动。已确认的网易云收藏或历史检查点会跳过。遇到接口错误时任务停止，下次可恢复。原有 `likes` 任务仍处理最近 200 条。
+
 ### 每日推荐覆盖更新
 
 `daily` 复用同一个 Spotify 歌单 ID。先匹配歌曲并备份旧曲目，再覆盖歌单、读回确认，并将名称更新为 `Netease Daily YYYY-MM-DD`。每天的匹配记录继续写入历史数据库，供进度查看和收藏回同步使用。

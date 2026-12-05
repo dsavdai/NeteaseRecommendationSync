@@ -7,11 +7,13 @@ import {
   spotifySearchTitles,
 } from 'modules/spotifyMatch'
 import fetch, { RequestInit } from 'node-fetch'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { store } from 'store'
 
 export async function spotifyApiRequest(
   path: string,
   init?: RequestInit | undefined,
+  retries = 0,
 ): Promise<any> {
   let auth = store.getState().spotify.auth
   if (!auth) throw new Error('spotify: not logged in')
@@ -32,23 +34,20 @@ export async function spotifyApiRequest(
     },
   })
   if (response.status === 429) {
-    logger.info('spotify: API rate limit exceeded, wait 30s to Rerequest')
-    const wait = (timeout = 0) =>
-      new Promise((res) => {
-        setTimeout(() => {
-          res(null)
-        }, timeout)
-      })
-    await wait(1000 * 10 + Math.random() * 1000 * 20)
-    return spotifyApiRequest(path, init)
+    const header = response.headers.get('retry-after')
+    const seconds = header && /^\d+$/.test(header) ? Number(header) : 30
+    if (retries >= 4 || seconds > 60)
+      throw new Error('spotify: rate limited; retry later')
+    await sleep(Math.max(1, seconds) * 1000)
+    return spotifyApiRequest(path, init, retries + 1)
   }
   const body = await response.text()
   const json = body ? JSON.parse(body) : {}
-  if (json.error && json.error.status === 401) {
+  if (json.error?.status === 401 && retries < 4) {
     logger.info('spotify: access token expired (by response body), refreshing')
     // refresh token
     await refreshSpotifyAccessToken()
-    return spotifyApiRequest(path, init)
+    return spotifyApiRequest(path, init, retries + 1)
   }
 
   if (response.status >= 400 || json.error) {
@@ -150,20 +149,37 @@ export async function listSpotifyPlaylists() {
   return playlists.items
 }
 
-export async function listSpotifyLikedSongs({ max = 50 }: { max?: number }) {
-  const songs: any[] = []
-  const limit = 20
-  let offset = 0
-  let response: any
-  do {
-    response = await spotifyApiRequest(
-      `/v1/me/tracks?limit=${limit}&offset=${offset}`,
+export interface SpotifySavedTrack {
+  track?: {
+    id?: string | null
+    is_local?: boolean
+    linked_from?: { id?: string | null }
+  } | null
+}
+
+export async function* listSpotifyLikedPages(): AsyncGenerator<
+  (SpotifySavedTrack | null)[]
+> {
+  const endpoint = 'https://api.spotify.com/v1/me/tracks'
+  let next = endpoint + '?limit=50&offset=0'
+  let previousOffset = -1
+  while (next) {
+    const url = new URL(next, endpoint)
+    const offset = url.searchParams.get('offset') || ''
+    if (
+      url.origin + url.pathname !== endpoint ||
+      !/^\d+$/.test(offset) ||
+      !Number.isSafeInteger(Number(offset)) ||
+      Number(offset) <= previousOffset
     )
-    songs.push(...response.items)
-    offset += limit
-    logger.debug(`spotify: got ${songs.length} / ${max} liked songs`)
-  } while (response.next && songs.length < max)
-  return songs
+      throw new Error('spotify: invalid saved-track pagination')
+    previousOffset = Number(offset)
+    const page = await spotifyApiRequest(url.pathname + url.search)
+    if (!Array.isArray(page.items) || (page.next && !page.items.length))
+      throw new Error('spotify: invalid saved-track page')
+    yield page.items
+    next = page.next
+  }
 }
 
 export async function addSpotifyTracks(

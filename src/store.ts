@@ -5,10 +5,17 @@ import { spotifyReducer } from './store/spotifySlice'
 import fs from 'fs'
 import { neteaseReducer } from 'store/neteaseSlice'
 
+let persistState = true
+export function useEphemeralAccountState() {
+  persistState = false
+}
+
 const persistMiddleware = (store) => (next) => (action) => {
   const result = next(action)
-  fs.mkdirSync('state', { recursive: true })
-  fs.writeFileSync('state/store.json', JSON.stringify(store.getState()))
+  if (persistState) {
+    fs.mkdirSync('state', { recursive: true })
+    fs.writeFileSync('state/store.json', JSON.stringify(store.getState()))
+  }
   return result
 }
 
